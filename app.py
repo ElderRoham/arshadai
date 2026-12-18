@@ -16,6 +16,8 @@ import streamlit as st
 from agents.orchestrator import AgentOrchestrator
 from config import get_settings
 from services.data_service import DataService
+from storefront import render_store
+from hpe import showroom
 from utils.logging_setup import setup_logging
 
 setup_logging()
@@ -23,8 +25,8 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 st.set_page_config(
-    page_title=settings.app_name,
-    page_icon="📦",
+    page_title="Arshad AI | فروشگاه سرور",
+    page_icon="🖥️",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -231,6 +233,8 @@ def fmt_number(value: Any) -> str:
 # ---------------------------------------------------------------------------
 
 PAGES = {
+    "hpe": "مشاور خرید HPE",
+    "store": "فروشگاه سرور",
     "agents": "عامل‌های هوشمند",
     "overview": "نمای کلی",
     "products": "محصولات",
@@ -243,7 +247,7 @@ PAGES = {
 }
 
 if "nav_page" not in st.session_state:
-    st.session_state.nav_page = "agents"
+    st.session_state.nav_page = "hpe"
 
 # Apply navigation requested by top agent cards BEFORE the radio widget exists
 if "pending_nav_page" in st.session_state:
@@ -252,8 +256,8 @@ if "pending_nav_page" in st.session_state:
         st.session_state.nav_page = pending
 
 with st.sidebar:
-    st.markdown("### سامانه مدیریت کسب‌وکار")
-    st.caption("لایه داده اکسل + عامل‌های LLM")
+    st.markdown("### ARSHAD AI")
+    st.caption("سرور و تجهیزات مرکز داده")
     page = st.radio(
         "منو",
         options=list(PAGES.keys()),
@@ -261,6 +265,15 @@ with st.sidebar:
         key="nav_page",
         label_visibility="collapsed",
     )
+    if page == "hpe":
+        with st.container():
+            st.caption("مشاوره بدون اتصال به سرویس خارجی")
+
+if page == "hpe":
+    showroom()
+    st.stop()
+
+with st.sidebar:
     st.divider()
     if st.button("بارگذاری مجدد داده", use_container_width=True):
         refresh_service()
@@ -1288,6 +1301,8 @@ PAGE_FUNCS = {
     "excel": page_excel,
 }
 
-# Agent cards always visible at the top of the app
-render_top_agent_cards()
-PAGE_FUNCS[page]()
+if page == "store":
+    render_store(service)
+else:
+    render_top_agent_cards()
+    PAGE_FUNCS[page]()
