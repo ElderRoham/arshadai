@@ -1,11 +1,9 @@
-"""
-Multi-Agent Business Management System
-Persian RTL Streamlit dashboard + visible AI agents connected to a shared LLM.
-"""
+"""Iran HP Persian RTL storefront and business-management dashboard."""
 
 from __future__ import annotations
 
 import json
+import hmac
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -17,7 +15,6 @@ from agents.orchestrator import AgentOrchestrator
 from config import get_settings
 from services.data_service import DataService
 from storefront import render_store
-from hpe import showroom
 from utils.logging_setup import setup_logging
 
 setup_logging()
@@ -25,7 +22,7 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 st.set_page_config(
-    page_title="Arshad AI | فروشگاه سرور",
+    page_title="Iran HP | فروشگاه سرور",
     page_icon="🖥️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -37,77 +34,51 @@ st.set_page_config(
 
 RTL_CSS = """
 <style>
-html, body, [class*="css"], .stApp, .stMarkdown, .stText, .stDataFrame,
-.stSelectbox, .stTextInput, .stNumberInput, .stButton, .stMetric,
-div[data-testid="stSidebar"], section[data-testid="stSidebar"],
-button, input, textarea, label, p, span, div {
-    font-family: Calibri, 'Calibri Light', Candara, Segoe UI, Tahoma, sans-serif !important;
+html, body, .stApp, [data-testid="stAppViewContainer"] {
+    font-family: "Segoe UI", Tahoma, sans-serif;
+    direction: rtl;
+}
+
+.stMarkdown, .stText, input, textarea, label, p {
     direction: rtl;
     text-align: right;
-}
-
-.stApp {
-    background: linear-gradient(160deg, #f0f4f8 0%, #e8eef5 45%, #f7f3ee 100%);
-}
-
-div[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #1e3a5f 0%, #2c5282 60%, #3d6a9f 100%);
-}
-
-div[data-testid="stSidebar"] * {
-    color: #f7fafc !important;
-}
-
-div[data-testid="stSidebar"] .stRadio label {
-    font-weight: 500;
 }
 
 .hero-title {
     font-size: 1.9rem;
     font-weight: 700;
-    color: #1a365d;
+    color: #172B3A;
     margin-bottom: 0.25rem;
 }
 
 .hero-sub {
-    color: #4a5568;
+    color: #526574;
     margin-bottom: 1.5rem;
 }
 
-.metric-card {
-    background: rgba(255,255,255,0.92);
-    border: 1px solid #d6e0ea;
-    border-radius: 14px;
-    padding: 1rem 1.1rem;
-    box-shadow: 0 6px 18px rgba(30, 58, 95, 0.06);
+.store-kicker {
+    color: #08796B;
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.04rem;
 }
 
 .alert-box {
-    background: #fff5f5;
-    border-right: 4px solid #e53e3e;
+    background: #FFF4F2;
+    border-right: 4px solid #C45151;
     padding: 0.85rem 1rem;
-    border-radius: 8px;
+    border-radius: 12px;
     margin: 0.5rem 0 1rem;
-    color: #742a2a;
+    color: #702D2D;
 }
 
 .empty-state {
-    background: rgba(255,255,255,0.7);
-    border: 1px dashed #a0aec0;
+    background: #FFFFFF;
+    border: 1px dashed #AABBC5;
     border-radius: 12px;
     padding: 2rem;
     text-align: center;
-    color: #718096;
-}
-
-section[data-testid="stSidebar"] button {
-    background: rgba(255,255,255,0.12) !important;
-    border: 1px solid rgba(255,255,255,0.25) !important;
-}
-
-div[data-testid="stMetricValue"] {
-    font-weight: 700;
-    color: #1a365d;
+    color: #526574;
 }
 
 .agents-top-strip {
@@ -116,17 +87,17 @@ div[data-testid="stMetricValue"] {
 .agents-top-title {
     font-size: 1.05rem;
     font-weight: 700;
-    color: #1a365d;
+    color: #172B3A;
     margin: 0 0 0.65rem 0;
 }
 .agent-card {
-    background: rgba(255,255,255,0.95);
-    border: 1px solid #d6e0ea;
+    background: #FFFFFF;
+    border: 1px solid #DCE5EA;
     border-radius: 16px;
     padding: 1.1rem 1.2rem;
     margin-bottom: 0.8rem;
-    box-shadow: 0 8px 20px rgba(30, 58, 95, 0.07);
-    border-top: 4px solid #2b6cb0;
+    box-shadow: 0 8px 20px rgba(20, 49, 66, 0.06);
+    border-top: 4px solid #08796B;
     min-height: 150px;
 }
 .agent-card.top {
@@ -136,17 +107,17 @@ div[data-testid="stMetricValue"] {
 }
 .agent-card.top:hover {
     transform: translateY(-2px);
-    box-shadow: 0 12px 24px rgba(30, 58, 95, 0.12);
+    box-shadow: 0 12px 24px rgba(20, 49, 66, 0.12);
 }
 .agent-card h3 {
     margin: 0 0 0.35rem 0;
-    color: #1a365d;
+    color: #172B3A;
     font-size: 1.05rem;
 }
 .agent-card.top p {
     font-size: 0.86rem;
     line-height: 1.45;
-    color: #4a5568;
+    color: #526574;
     margin: 0.45rem 0 0.55rem;
 }
 .agent-badge {
@@ -155,12 +126,12 @@ div[data-testid="stMetricValue"] {
     border-radius: 999px;
     font-size: 0.78rem;
     margin-left: 0.25rem;
-    background: #edf2f7;
-    color: #2d3748;
+    background: #EAF0F3;
+    color: #263D4C;
 }
-.agent-badge.ok { background: #c6f6d5; color: #22543d; }
-.agent-badge.warn { background: #fefcbf; color: #744210; }
-.agent-badge.err { background: #fed7d7; color: #742a2a; }
+.agent-badge.ok { background: #DDF4EB; color: #205B46; }
+.agent-badge.warn { background: #FFF2D6; color: #704D12; }
+.agent-badge.err { background: #FCE4E1; color: #702D2D; }
 .status-dot {
     display: inline-block;
     width: 10px;
@@ -168,9 +139,9 @@ div[data-testid="stMetricValue"] {
     border-radius: 50%;
     margin-left: 6px;
 }
-.status-dot.connected { background: #38a169; }
-.status-dot.disconnected { background: #e53e3e; }
-.status-dot.unknown, .status-dot.error { background: #d69e2e; }
+.status-dot.connected { background: #25885E; }
+.status-dot.disconnected { background: #C45151; }
+.status-dot.unknown, .status-dot.error { background: #A66B18; }
 </style>
 """
 
@@ -233,10 +204,10 @@ def fmt_number(value: Any) -> str:
 # ---------------------------------------------------------------------------
 
 PAGES = {
-    "hpe": "مشاور خرید HPE",
-    "store": "فروشگاه سرور",
+    "store": "فروشگاه Iran HP",
+    "hpe": "کانفیگ سرور HPE",
     "agents": "عامل‌های هوشمند",
-    "overview": "نمای کلی",
+    "overview": "نمای کلی کسب‌وکار",
     "products": "محصولات",
     "inventory": "موجودی انبار",
     "purchases": "خریدها",
@@ -246,56 +217,158 @@ PAGES = {
     "excel": "مدیریت اکسل",
 }
 
+NAV_GROUPS = {
+    "shopping": {
+        "label": "خرید و پیشنهاد",
+        "pages": ["store", "hpe"],
+    },
+    "management": {
+        "label": "مدیریت کسب‌وکار",
+        "pages": [
+            "overview",
+            "agents",
+            "products",
+            "inventory",
+            "purchases",
+            "sales",
+            "partners",
+            "agent_logs",
+            "excel",
+        ],
+    },
+}
+PAGE_GROUP = {
+    page_id: group_id
+    for group_id, group in NAV_GROUPS.items()
+    for page_id in group["pages"]
+}
+
 if "nav_page" not in st.session_state:
-    st.session_state.nav_page = "hpe"
+    st.session_state.nav_page = "store"
+st.session_state.setdefault("manager_authenticated", False)
 
 # Apply navigation requested by top agent cards BEFORE the radio widget exists
 if "pending_nav_page" in st.session_state:
     pending = st.session_state.pop("pending_nav_page")
     if pending in PAGES:
         st.session_state.nav_page = pending
+        st.session_state.nav_group = PAGE_GROUP[pending]
+
+nav_group_id = st.session_state.get("nav_group")
+if nav_group_id not in NAV_GROUPS:
+    nav_group_id = PAGE_GROUP.get(st.session_state.nav_page, "shopping")
+    st.session_state.nav_group = nav_group_id
+if st.session_state.nav_page not in NAV_GROUPS[nav_group_id]["pages"]:
+    st.session_state.nav_page = NAV_GROUPS[nav_group_id]["pages"][0]
 
 with st.sidebar:
-    st.markdown("### ARSHAD AI")
-    st.caption("سرور و تجهیزات مرکز داده")
+    st.markdown("### Iran HP")
+    st.caption("فروش سرور، کانفیگ و پشتیبانی")
+    selected_group = st.segmented_control(
+        "بخش اصلی",
+        options=list(NAV_GROUPS),
+        format_func=lambda key: NAV_GROUPS[key]["label"],
+        key="nav_group",
+        required=True,
+    )
+    nav_group = selected_group if selected_group in NAV_GROUPS else "shopping"
+    group_pages = NAV_GROUPS[nav_group]["pages"]
+    if st.session_state.nav_page not in group_pages:
+        st.session_state.nav_page = group_pages[0]
     page = st.radio(
-        "منو",
-        options=list(PAGES.keys()),
+        "صفحهٔ موردنظر",
+        options=group_pages,
         format_func=lambda k: PAGES[k],
         key="nav_page",
-        label_visibility="collapsed",
     )
-    if page == "hpe":
-        with st.container():
-            st.caption("مشاوره بدون اتصال به سرویس خارجی")
+    if nav_group == "shopping":
+        st.caption("کاتالوگ زنده، استعلام کالا و پیشنهاد انتخاب سرور")
+    else:
+        st.caption("مدیریت داده‌های کسب‌وکار و گزارش‌های عملیاتی")
 
-if page == "hpe":
-    showroom()
+
+def logout_manager() -> None:
+    st.session_state.manager_authenticated = False
+    st.session_state.nav_group = "shopping"
+    st.session_state.nav_page = "store"
+
+
+if nav_group == "management":
+    if st.session_state.manager_authenticated:
+        with st.sidebar:
+            st.divider()
+            st.button(
+                "خروج از مدیریت",
+                key="manager_logout",
+                icon=":material/logout:",
+                width="stretch",
+                on_click=logout_manager,
+            )
+            if st.button(
+                "بارگذاری مجدد داده",
+                key="manager_reload_data",
+                width="stretch",
+            ):
+                refresh_service()
+                st.success("داده بارگذاری شد.")
+                st.rerun()
+            st.caption(f"فایل: `{settings.excel_file}`")
+    else:
+        with st.sidebar:
+            st.caption("برای دسترسی به بخش‌های داخلی، ابتدا وارد مدیریت شوید.")
+
+if nav_group == "management" and not st.session_state.manager_authenticated:
+    st.title("ورود به مدیریت")
+    management_password = settings.management_password.get_secret_value()
+    if not management_password:
+        st.error(
+            "بخش مدیریت قفل است. ابتدا مقدار MANAGEMENT_PASSWORD را در "
+            "تنظیمات secrets محیط اجرا وارد کنید."
+        )
+    else:
+        with st.form("manager_login_form", clear_on_submit=True):
+            username = st.text_input(
+                "شناسهٔ مدیر",
+                value=settings.management_username,
+                autocomplete="username",
+            )
+            password = st.text_input(
+                "رمز مدیریت",
+                type="password",
+                autocomplete="current-password",
+            )
+            submitted = st.form_submit_button(
+                "ورود",
+                type="primary",
+                icon=":material/login:",
+            )
+        if submitted:
+            username_matches = hmac.compare_digest(
+                username.encode("utf-8"),
+                settings.management_username.encode("utf-8"),
+            )
+            password_matches = hmac.compare_digest(
+                password.encode("utf-8"),
+                management_password.encode("utf-8"),
+            )
+            if username_matches and password_matches:
+                st.session_state.manager_authenticated = True
+                st.rerun()
+            else:
+                st.error("شناسه یا رمز مدیریت نادرست است.")
     st.stop()
-
-with st.sidebar:
-    st.divider()
-    if st.button("بارگذاری مجدد داده", use_container_width=True):
-        refresh_service()
-        st.success("داده بارگذاری شد.")
-        st.rerun()
-    orch_preview = None
-    try:
-        orch_preview = get_orchestrator()
-        llm_st = orch_preview.llm.status_payload()
-        st.caption(f"مدل: `{llm_st.get('model')}`")
-        st.caption(f"وضعیت LLM: {llm_st.get('status')}")
-    except Exception:
-        st.caption("عامل‌ها آماده‌سازی نشده‌اند")
-    st.caption(f"فایل: `{settings.excel_file}`")
 
 
 service = get_service()
 orchestrator = get_orchestrator()
 
+if page == "hpe":
+    render_store(orchestrator.llm, initial_section="پیکربندی")
+    st.stop()
+
 
 def render_top_agent_cards() -> None:
-    """Show the three smart agents as a prominent strip at the top of the app."""
+    """Show the smart agents as a prominent strip at the top of the app."""
     agents = orchestrator.list_agents()
     llm_status = orchestrator.llm.status_payload()
     status = llm_status.get("status", "unknown")
@@ -329,28 +402,33 @@ def render_top_agent_cards() -> None:
             unsafe_allow_html=True,
         )
 
-    cols = st.columns(3)
+    cols = st.columns(max(1, min(len(agents), 4)))
     for idx, agent in enumerate(agents):
         color = agent.get("color", "#2b6cb0")
+        agent_mode = (
+            "پایش قاعده‌محور"
+            if agent["id"] == "validator_agent"
+            else "LLM مشترک"
+        )
         with cols[idx]:
             st.markdown(
                 f"""
                 <div class="agent-card top" style="border-top-color:{color}">
                   <h3>{agent.get('display_name')}</h3>
                   <div class="agent-badge">آماده</div>
-                  <div class="agent-badge">LLM مشترک</div>
+                  <div class="agent-badge">{agent_mode}</div>
                   <p>{agent.get('description')}</p>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
             b1, b2 = st.columns(2)
-            if b1.button("گفتگو", key=f"top_chat_{agent['id']}", use_container_width=True):
+            if b1.button("گفتگو", key=f"top_chat_{agent['id']}", width="stretch"):
                 st.session_state.pending_nav_page = "agents"
                 st.session_state.pending_chat_agent = agent["display_name"]
                 st.session_state["agents_default_tab"] = "chat"
                 st.rerun()
-            if b2.button("اجرا", key=f"top_run_{agent['id']}", use_container_width=True):
+            if b2.button("اجرا", key=f"top_run_{agent['id']}", width="stretch"):
                 st.session_state.pending_nav_page = "agents"
                 st.session_state.pending_chat_agent = agent["display_name"]
                 st.session_state["agents_default_tab"] = "run"
@@ -367,7 +445,7 @@ def render_top_agent_cards() -> None:
 def page_overview() -> None:
     st.markdown(f'<div class="hero-title">{settings.app_name}</div>', unsafe_allow_html=True)
     st.markdown(
-        '<div class="hero-sub">داشبورد مدیریتی با سه عامل هوشمند خرید، فروش و انبار</div>',
+        '<div class="hero-sub">داشبورد مدیریتی با عامل‌های خرید، فروش، انبار و پایش کیفیت</div>',
         unsafe_allow_html=True,
     )
 
@@ -409,7 +487,12 @@ def page_overview() -> None:
             ]
             if c in df.columns
         ]
-        st.dataframe(df[cols], use_container_width=True, hide_index=True)
+        st.dataframe(
+            df[cols],
+            alt="محصولات زیر حداقل موجودی همراه با تعداد قابل‌فروش و رزروشده",
+            width="stretch",
+            hide_index=True,
+        )
 
     # Charts
     left, right = st.columns(2)
@@ -422,7 +505,11 @@ def page_overview() -> None:
             sdf = records_to_df(sales.data)
             fig = px.pie(sdf, names="status", title="توزیع وضعیت فروش", hole=0.35)
             fig.update_layout(font_family="Calibri")
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(
+                fig,
+                alt="وضعیت سفارش‌های فروش به تفکیک مرحله",
+                width="stretch",
+            )
         else:
             st.info("داده‌ای برای نمودار فروش نیست.")
 
@@ -432,7 +519,11 @@ def page_overview() -> None:
             pdf = records_to_df(purchases.data)
             fig = px.pie(pdf, names="status", title="توزیع وضعیت خرید", hole=0.35)
             fig.update_layout(font_family="Calibri")
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(
+                fig,
+                alt="وضعیت درخواست‌های خرید به تفکیک مرحله",
+                width="stretch",
+            )
         else:
             st.info("داده‌ای برای نمودار خرید نیست.")
 
@@ -449,7 +540,12 @@ def page_products() -> None:
             if df.empty:
                 st.markdown('<div class="empty-state">محصولی ثبت نشده است.</div>', unsafe_allow_html=True)
             else:
-                st.dataframe(df, use_container_width=True, hide_index=True)
+                st.dataframe(
+                    df,
+                    alt="فهرست محصولات ثبت‌شده و مشخصات کاتالوگ",
+                    width="stretch",
+                    hide_index=True,
+                )
 
     with tab_add:
         with st.form("add_product"):
@@ -582,7 +678,12 @@ def page_inventory() -> None:
                 ]
                 if c in df.columns
             ]
-            st.dataframe(df[show_cols], use_container_width=True, hide_index=True)
+            st.dataframe(
+                df[show_cols],
+                alt="وضعیت موجودی محصولات، رزروها و محل انبار",
+                width="stretch",
+                hide_index=True,
+            )
 
     st.subheader("هشدار کم‌موجودی")
     low = service.get_low_stock_products()
@@ -591,7 +692,12 @@ def page_inventory() -> None:
             st.success("همه محصولات در سطح امن موجودی هستند.")
         else:
             st.warning(f"{len(low.data)} محصول نیاز به تأمین دارند.")
-            st.dataframe(records_to_df(low.data), use_container_width=True, hide_index=True)
+            st.dataframe(
+                records_to_df(low.data),
+                alt="محصولات نیازمند تأمین بر اساس حداقل موجودی",
+                width="stretch",
+                hide_index=True,
+            )
 
     st.subheader("تعدیل دستی موجودی")
     with st.form("adjust_inventory"):
@@ -638,7 +744,12 @@ def page_purchases() -> None:
         if df.empty:
             st.markdown('<div class="empty-state">درخواست خریدی وجود ندارد.</div>', unsafe_allow_html=True)
         else:
-            st.dataframe(df, use_container_width=True, hide_index=True)
+            st.dataframe(
+                df,
+                alt="درخواست‌های خرید با وضعیت، تعداد و مبالغ ثبت‌شده",
+                width="stretch",
+                hide_index=True,
+            )
 
     st.subheader("ثبت درخواست خرید جدید")
     st.caption("درخواست‌های در انتظار (pending) موجودی انبار را تغییر نمی‌دهند.")
@@ -701,7 +812,12 @@ def page_sales() -> None:
         if df.empty:
             st.markdown('<div class="empty-state">سفارش فروشی وجود ندارد.</div>', unsafe_allow_html=True)
         else:
-            st.dataframe(df, use_container_width=True, hide_index=True)
+            st.dataframe(
+                df,
+                alt="سفارش‌های فروش و وضعیت هر سفارش",
+                width="stretch",
+                hide_index=True,
+            )
 
     st.subheader("ثبت سفارش فروش جدید")
     st.caption("سفارش‌های در انتظار موجودی را کم نمی‌کنند؛ کاهش موجودی فقط پس از ارسال/تکمیل است.")
@@ -754,7 +870,12 @@ def page_partners() -> None:
             if df.empty:
                 st.markdown('<div class="empty-state">تأمین‌کننده‌ای ثبت نشده.</div>', unsafe_allow_html=True)
             else:
-                st.dataframe(df, use_container_width=True, hide_index=True)
+                st.dataframe(
+                    df,
+                    alt="اطلاعات تماس و مشخصات تأمین‌کنندگان",
+                    width="stretch",
+                    hide_index=True,
+                )
 
         with st.expander("افزودن تأمین‌کننده"):
             with st.form("add_supplier"):
@@ -815,7 +936,12 @@ def page_partners() -> None:
             if df.empty:
                 st.markdown('<div class="empty-state">مشتری‌ای ثبت نشده.</div>', unsafe_allow_html=True)
             else:
-                st.dataframe(df, use_container_width=True, hide_index=True)
+                st.dataframe(
+                    df,
+                    alt="اطلاعات تماس و مشخصات مشتریان",
+                    width="stretch",
+                    hide_index=True,
+                )
 
         with st.expander("افزودن مشتری"):
             with st.form("add_customer"):
@@ -881,7 +1007,9 @@ def page_partners() -> None:
 
 def _render_agent_result(result_dict: Dict[str, Any]) -> None:
     st.write(result_dict.get("message", ""))
-    if result_dict.get("used_llm"):
+    if result_dict.get("agent_name") == "validator_agent":
+        st.caption("این عامل کنترل‌های قطعی و قاعده‌محور اجرا می‌کند.")
+    elif result_dict.get("used_llm"):
         st.caption("این اجرا از مدل LLM استفاده کرده است.")
     else:
         st.caption("این اجرا با منطق قاعده‌محور انجام شد (مدل در دسترس نبود یا پاسخ JSON نداد).")
@@ -890,10 +1018,41 @@ def _render_agent_result(result_dict: Dict[str, Any]) -> None:
         st.write(result_dict["analysis"])
     if result_dict.get("recommendations"):
         st.markdown("**پیشنهادها**")
-        st.dataframe(records_to_df(result_dict["recommendations"]), use_container_width=True, hide_index=True)
+        st.dataframe(
+            records_to_df(result_dict["recommendations"]),
+            alt="پیشنهادهای عامل برای خرید، فروش یا وضعیت انبار",
+            width="stretch",
+            hide_index=True,
+        )
     if result_dict.get("actions_taken"):
         st.markdown("**اقدامات انجام‌شده**")
-        st.dataframe(records_to_df(result_dict["actions_taken"]), use_container_width=True, hide_index=True)
+        st.dataframe(
+            records_to_df(result_dict["actions_taken"]),
+            alt="اقداماتی که عامل در این اجرا انجام داده یا رد کرده",
+            width="stretch",
+            hide_index=True,
+        )
+    validation = result_dict.get("validation") or {}
+    if validation:
+        st.subheader("نتیجهٔ اعتبارسنجی")
+        st.caption(
+            f"بررسی‌شده: {validation.get('checked', 0)} | "
+            f"معتبر: {validation.get('valid', 0)} | "
+            f"مسدود: {validation.get('blocked', 0)}"
+        )
+        if validation.get("errors"):
+            st.error("؛ ".join(str(error) for error in validation["errors"]))
+        if validation.get("issues"):
+            st.warning(
+                "موارد نامعتبر برای جلوگیری از تغییر ناامن مسدود شدند.",
+                title="نیازمند بررسی مدیر",
+            )
+            st.dataframe(
+                records_to_df(validation["issues"]),
+                alt="دلایل رد اعتبارسنجی پیشنهادها و درخواست‌های خرید و فروش",
+                width="stretch",
+                hide_index=True,
+            )
     if result_dict.get("raw_llm"):
         with st.expander("پاسخ خام مدل"):
             st.code(json.dumps(result_dict["raw_llm"], ensure_ascii=False, indent=2), language="json")
@@ -902,7 +1061,9 @@ def _render_agent_result(result_dict: Dict[str, Any]) -> None:
 
 def page_agents() -> None:
     st.header("عامل‌های هوشمند")
-    st.caption("سه عامل کسب‌وکار روی یک مدل مشترک (9Router / OpenAI-compatible) کار می‌کنند.")
+    st.caption(
+        "این عامل‌ها فقط برای مدیریت داخلی کسب‌وکار هستند و در اختیار مشتری فروشگاه نیستند."
+    )
 
     # Apply agent preselect from top cards before chat/run widgets exist
     if "pending_chat_agent" in st.session_state:
@@ -974,9 +1135,18 @@ def page_agents() -> None:
                 "کدام کالاها کم‌موجودی هستند؟",
                 "آیا سفارش‌های pending ریسک کسری دارند؟",
             ],
+            "validator_agent": [
+                "کدام درخواست‌های معلق معتبر هستند؟",
+                "چرا یک سفارش فروش برای تأیید مسدود شده است؟",
+                "چه کنترل‌هایی پیش از ثبت پیشنهادهای خرید و فروش انجام می‌شود؟",
+            ],
         }
         for i, prompt in enumerate(quick_prompts.get(chat_agent_id, [])[:3]):
-            if quick_cols[i].button(prompt, key=f"quick_{chat_agent_id}_{i}", use_container_width=True):
+            if quick_cols[i].button(
+                prompt,
+                key=f"quick_{chat_agent_id}_{i}",
+                width="stretch",
+            ):
                 st.session_state["pending_chat_prompt"] = prompt
 
         # Render history
@@ -1068,9 +1238,9 @@ def page_agents() -> None:
             model = st.text_input("Model", value=cfg.model)
             temperature = st.slider("Temperature", 0.0, 1.5, float(cfg.temperature), 0.05)
             c1, c2, c3 = st.columns(3)
-            save_test = c1.form_submit_button("ذخیره و تست اتصال", use_container_width=True)
-            only_save = c2.form_submit_button("فقط ذخیره", use_container_width=True)
-            list_models = c3.form_submit_button("دریافت فهرست مدل‌ها", use_container_width=True)
+            save_test = c1.form_submit_button("ذخیره و تست اتصال", width="stretch")
+            only_save = c2.form_submit_button("فقط ذخیره", width="stretch")
+            list_models = c3.form_submit_button("دریافت فهرست مدل‌ها", width="stretch")
 
         if save_test or only_save:
             if save_test:
@@ -1133,11 +1303,19 @@ def page_agents() -> None:
             value="وضعیت فعلی کسب‌وکار را تحلیل کن و پیشنهاد بده.",
             height=80,
         )
-        apply_changes = st.checkbox(
-            "اعمال پیشنهادها روی داده (ایجاد درخواست خرید/فروش یا حرکت انبار)",
-            value=False,
+        apply_label = (
+            "تأیید درخواست‌های معتبر خرید و فروش"
+            if selected_id == "validator_agent"
+            else "اعمال پیشنهادها روی داده (ایجاد درخواست خرید/فروش یا حرکت انبار)"
         )
-        st.caption("اگر تیک نباشد، فقط تحلیل و پیشنهاد نمایش داده می‌شود (dry-run).")
+        apply_changes = st.checkbox(apply_label, value=False)
+        if selected_id == "validator_agent":
+            st.caption(
+                "بدون انتخاب، فقط گزارش ساخته می‌شود. در حالت اعمال، خرید معتبر به «تأییدشده» "
+                "و فروش معتبر به «تأییدشده» می‌رود؛ دریافت خرید یا خروج کالا انجام نمی‌شود."
+            )
+        else:
+            st.caption("اگر تیک نباشد، فقط تحلیل و پیشنهاد نمایش داده می‌شود (dry-run).")
 
         wh_cols = st.columns(3)
         product_id = ""
@@ -1152,8 +1330,15 @@ def page_agents() -> None:
                 quantity = st.number_input("مقدار", min_value=0.0, value=0.0, step=1.0)
 
         c_run, c_pipe = st.columns(2)
-        run_clicked = c_run.button("▶ اجرای عامل انتخاب‌شده", use_container_width=True, type="primary")
-        pipe_clicked = c_pipe.button("⛓ اجرای پایپ‌لاین هر سه عامل", use_container_width=True)
+        run_clicked = c_run.button(
+            "▶ اجرای عامل انتخاب‌شده",
+            width="stretch",
+            type="primary",
+        )
+        pipe_clicked = c_pipe.button(
+            "⛓ اجرای پایپ‌لاین هر سه عامل",
+            width="stretch",
+        )
 
         if run_clicked:
             with st.spinner("عامل در حال اجرا..."):
@@ -1217,7 +1402,12 @@ def page_agent_logs() -> None:
             # Newest first if created_at exists
             if "created_at" in df.columns:
                 df = df.sort_values("created_at", ascending=False)
-            st.dataframe(df, use_container_width=True, hide_index=True)
+            st.dataframe(
+                df,
+                alt="گزارش اجرای عامل‌ها، وضعیت و زمان پردازش",
+                width="stretch",
+                hide_index=True,
+            )
 
 
 def page_excel() -> None:
@@ -1240,7 +1430,8 @@ def page_excel() -> None:
                 pd.DataFrame(
                     [{"worksheet": k, "rows": v} for k, v in (counts.data or {}).items()]
                 ),
-                use_container_width=True,
+                alt="تعداد ردیف‌های هر صفحه از ورک‌بوک اکسل",
+                width="stretch",
                 hide_index=True,
             )
 
@@ -1302,7 +1493,7 @@ PAGE_FUNCS = {
 }
 
 if page == "store":
-    render_store(service)
+    render_store(orchestrator.llm)
 else:
     render_top_agent_cards()
     PAGE_FUNCS[page]()

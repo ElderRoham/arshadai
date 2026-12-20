@@ -14,6 +14,7 @@ from agents.base import AgentResult, BaseAgent, ChatReply
 from agents.llm_client import LLMClient, LLMConfig, ConnectionStatus
 from agents.purchase_agent import PurchaseAgent
 from agents.sales_agent import SalesAgent
+from agents.validator_agent import ValidatorAgent
 from agents.warehouse_agent import WarehouseAgent
 from config import get_settings
 from services.data_service import DataService
@@ -55,6 +56,14 @@ AGENT_CATALOG: List[Dict[str, Any]] = [
         "capabilities": WarehouseAgent.capabilities,
         "color": "#c05621",
     },
+    {
+        "id": "validator_agent",
+        "class": "ValidatorAgent",
+        "display_name": ValidatorAgent.display_name,
+        "description": ValidatorAgent.description,
+        "capabilities": ValidatorAgent.capabilities,
+        "color": "#805ad5",
+    },
 ]
 
 
@@ -68,7 +77,7 @@ class GraphState(TypedDict, total=False):
 
 
 class AgentOrchestrator:
-    """Manage shared LLM + three agents + optional multi-agent pipeline."""
+    """Manage shared LLM + business agents + quality gates."""
 
     def __init__(
         self,
@@ -84,10 +93,12 @@ class AgentOrchestrator:
                 model=settings.llm_model,
             )
         )
+        validator = ValidatorAgent(data_service, self.llm)
         self.agents: Dict[str, BaseAgent] = {
-            "purchase_manager": PurchaseAgent(data_service, self.llm),
-            "sales_manager": SalesAgent(data_service, self.llm),
+            "purchase_manager": PurchaseAgent(data_service, self.llm, validator),
+            "sales_manager": SalesAgent(data_service, self.llm, validator),
             "warehouse_manager": WarehouseAgent(data_service, self.llm),
+            "validator_agent": validator,
         }
         self._graph = self._build_graph() if HAS_LANGGRAPH else None
         # Probe once so UI does not stay on "unknown"

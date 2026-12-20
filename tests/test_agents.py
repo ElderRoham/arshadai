@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
 
 from agents.llm_client import LLMClient, LLMConfig, ConnectionStatus
 from agents.orchestrator import AgentOrchestrator, AGENT_CATALOG
+from database.excel_manager import OperationResult
 from database.seed_data import seed_database
 from services.data_service import DataService
 
@@ -42,15 +43,20 @@ def orchestrator(service: DataService) -> AgentOrchestrator:
     return AgentOrchestrator(service, llm=llm)
 
 
-def test_agent_catalog_has_three_agents():
-    assert len(AGENT_CATALOG) == 3
+def test_agent_catalog_includes_quality_monitor():
+    assert len(AGENT_CATALOG) == 4
     ids = {a["id"] for a in AGENT_CATALOG}
-    assert ids == {"purchase_manager", "sales_manager", "warehouse_manager"}
+    assert ids == {
+        "purchase_manager",
+        "sales_manager",
+        "warehouse_manager",
+        "validator_agent",
+    }
 
 
 def test_list_agents(orchestrator: AgentOrchestrator):
     agents = orchestrator.list_agents()
-    assert len(agents) == 3
+    assert len(agents) == 4
     assert all(a["ready"] for a in agents)
 
 
@@ -112,3 +118,108 @@ def test_chat_with_agent_fallback(orchestrator: AgentOrchestrator):
 def test_chat_empty_message(orchestrator: AgentOrchestrator):
     reply = orchestrator.chat_with_agent("sales_manager", "   ")
     assert not reply.success
+
+
+def test_purchase_agent_blocks_invalid_recommendations_before_write(
+    orchestrator: AgentOrchestrator,
+    service: DataService,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    agent = orchestrator.get_agent("purchase_manager")
+    assert agent is not None
+    before = len(service.get_purchase_history().data or [])
+    monkeypatch.setattr(
+        agent,
+        "_llm_or_none",
+        lambda **_: OperationResult(
+            True,
+            "ok",
+            data={
+                "content": "{}",
+                "json": {
+                    "recommendations": [
+                        {
+                            "product_id": "PRD-003",
+                            "suggested_quantity": 2,
+                            "supplier_id": "SUP-DOES-NOT-EXIST",
+                            "unit_price": 100,
+                        }
+                    ]
+                },
+            },
+        ),
+    )
+
+    result = agent.run(apply=True)
+
+    assert result.success
+    assert result.validation["blocked"] == 1
+    assert result.actions_taken[0]["status"] == "blocked"
+    assert len(service.get_purchase_history().data or []) == before
+
+
+def test_sales_agent_blocks_overcommitted_recommendations_before_write(
+    orchestrator: AgentOrchestrator,
+    service: DataService,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    agent = orchestrator.get_agent("sales_manager")
+    assert agent is not None
+    before = len(service.get_sales_history().data or [])
+    monkeypatch.setattr(
+        agent,
+        "_llm_or_none",
+        lambda **_: OperationResult(
+            True,
+            "ok",
+            data={
+                "content": "{}",
+                "json": {
+                    "recommendations": [
+                        {
+                            "customer_id": "CUS-001",
+                            "product_id": "PRD-003",
+                            "suggested_quantity": 70,
+                            "unit_price": 100,
+                            "discount": 0,
+                        }
+                    ]
+                },
+            },
+        ),
+    )
+
+    result = agent.run(apply=True)
+
+    assert result.success
+    assert result.validation["blocked"] == 1
+    assert result.actions_taken[0]["status"] == "blocked"
+    assert len(service.get_sales_history().data or []) == before
+
+
+def test_validator_approves_only_valid_pending_requests(
+    orchestrator: AgentOrchestrator,
+    service: DataService,
+):
+    validator = orchestrator.get_agent("validator_agent")
+    assert validator is not None
+    preview = validator.run(apply=False)
+    assert preview.success
+    assert preview.validation["valid"] > 0
+    assert all(item["review_status"] == "ready" for item in preview.recommendations)
+
+    applied = validator.run(apply=True)
+
+    assert applied.success
+    assert all(
+        row["status"] == "approved"
+        for row in (service.get_purchase_history(status="approved").data or [])
+    )
+    assert not (service.get_purchase_history(status="pending").data or [])
+    assert all(
+        row["status"] == "confirmed"
+        for row in (service.get_sales_history(status="confirmed").data or [])
+    )
+    assert not (service.get_sales_history(status="pending").data or [])
+    assert any(action["status"] == "approved" for action in applied.actions_taken)
+    assert any(action["status"] == "confirmed" for action in applied.actions_taken)

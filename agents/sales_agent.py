@@ -5,9 +5,12 @@ from __future__ import annotations
 import logging
 import time
 from collections import defaultdict
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from agents.base import AgentResult, BaseAgent
+from agents.llm_client import LLMClient
+from agents.validator_agent import ValidatorAgent
+from services.data_service import DataService
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +34,15 @@ class SalesAgent(BaseAgent):
         "روی تقاضا، مشتریان، قیمت فروش، تخفیف و سفارش‌های فروش تمرکز کن. "
         "سفارش pending را با فروش تکمیل‌شده اشتباه نگیر و موجودی را بیش از حد قول نده."
     )
+
+    def __init__(
+        self,
+        data_service: DataService,
+        llm: LLMClient,
+        validator: Optional[ValidatorAgent] = None,
+    ):
+        super().__init__(data_service, llm)
+        self.validator = validator or ValidatorAgent(data_service, llm)
 
     def build_chat_context(self) -> dict:
         sales = self.data.get_sales_history()
@@ -131,9 +143,12 @@ class SalesAgent(BaseAgent):
                 if isinstance(recs, list) and recs:
                     recommendations = self._normalize_recs(recs, product_rows, inv_rows)
 
+        valid_recommendations, validation = self.validator.validate_sales_recommendations(
+            recommendations
+        )
         actions_taken: List[Dict[str, Any]] = []
-        if apply and recommendations:
-            for rec in recommendations:
+        if apply and valid_recommendations:
+            for rec in valid_recommendations:
                 # Availability check before creating
                 check = self.data.check_stock_availability(
                     str(rec.get("product_id")),
@@ -169,14 +184,25 @@ class SalesAgent(BaseAgent):
                     }
                 )
 
+        if apply:
+            for issue in validation["issues"]:
+                actions_taken.append(
+                    {
+                        "product_id": issue.get("product_id") or issue["request_id"],
+                        "status": "blocked",
+                        "reason": "؛ ".join(issue["reasons"]),
+                    }
+                )
+
         elapsed = round(time.perf_counter() - start, 4)
         created_n = sum(1 for a in actions_taken if a.get("status") == "created")
         msg = (
-            f"{len(recommendations)} پیشنهاد فروش آماده شد"
+            f"{len(valid_recommendations)} پیشنهاد فروش معتبر از "
+            f"{len(recommendations)} مورد آماده شد"
             + (f" و {created_n} سفارش ثبت شد." if apply else ".")
         )
         result = AgentResult(
-            True,
+            not bool(validation.get("errors")),
             self.name,
             action,
             msg,
@@ -186,6 +212,8 @@ class SalesAgent(BaseAgent):
             used_llm=used_llm,
             execution_time=elapsed,
             raw_llm=raw_llm,
+            validation=validation,
+            errors=list(validation.get("errors") or []),
         )
         self._log(action, {"apply": apply, "goal": user_goal}, result)
         return result
@@ -271,29 +299,34 @@ class SalesAgent(BaseAgent):
             pid = str(raw.get("product_id") or "")
             product = product_map.get(pid, {})
             inv = inv_map.get(pid, {})
-            available = float(inv.get("available_quantity") or 0)
+            try:
+                available = float(inv.get("available_quantity") or 0)
+            except (TypeError, ValueError):
+                available = 0.0
             try:
                 qty = float(raw.get("suggested_quantity") or 0)
             except (TypeError, ValueError):
-                qty = 0
-            if qty <= 0:
-                continue
-            if qty > available:
-                qty = available
-            if qty <= 0:
-                continue
+                qty = raw.get("suggested_quantity")
+            try:
+                unit_price = float(
+                    raw.get("unit_price")
+                    if raw.get("unit_price") is not None
+                    else (product.get("selling_price") or 0)
+                )
+            except (TypeError, ValueError):
+                unit_price = raw.get("unit_price")
+            try:
+                discount = float(raw.get("discount") or 0)
+            except (TypeError, ValueError):
+                discount = raw.get("discount")
             out.append(
                 {
                     "customer_id": raw.get("customer_id") or "",
                     "product_id": pid,
                     "product_name": raw.get("product_name") or product.get("product_name"),
                     "suggested_quantity": qty,
-                    "unit_price": float(
-                        raw.get("unit_price")
-                        if raw.get("unit_price") is not None
-                        else (product.get("selling_price") or 0)
-                    ),
-                    "discount": float(raw.get("discount") or 0),
+                    "unit_price": unit_price,
+                    "discount": discount,
                     "reason": raw.get("reason") or "پیشنهاد مدل",
                     "availability_ok": True,
                     "available_quantity": available,

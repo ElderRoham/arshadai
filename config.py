@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Project root: directory containing this file
@@ -13,7 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 
 
 class Settings(BaseSettings):
-    """Central settings for Phase 1 (Excel + Streamlit) and Phase 2 (LLM)."""
+    """Central settings for the Iran HP storefront and business tools."""
 
     model_config = SettingsConfigDict(
         env_file=str(PROJECT_ROOT / ".env"),
@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = Field(
-        default="Multi-Agent Business Management",
+        default="Iran HP",
         alias="APP_NAME",
     )
     excel_file: str = Field(
@@ -37,6 +37,25 @@ class Settings(BaseSettings):
     )
     llm_api_key: str = Field(default="your_api_key", alias="LLM_API_KEY")
     llm_model: str = Field(default="claude-sonnet-4-5", alias="LLM_MODEL")
+    telegram_bot_token: SecretStr = Field(
+        default=SecretStr(""),
+        alias="TELEGRAM_BOT_TOKEN",
+        repr=False,
+    )
+    telegram_chat_id: str = Field(
+        default="",
+        alias="TELEGRAM_CHAT_ID",
+        repr=False,
+    )
+    management_password: SecretStr = Field(
+        default=SecretStr(""),
+        alias="MANAGEMENT_PASSWORD",
+        repr=False,
+    )
+    management_username: str = Field(
+        default="administrator",
+        alias="MANAGEMENT_USERNAME",
+    )
 
     log_dir: str = "logs"
     backup_dir: str = "backups"

@@ -5,9 +5,12 @@ from __future__ import annotations
 import logging
 import math
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from agents.base import AgentResult, BaseAgent
+from agents.llm_client import LLMClient
+from agents.validator_agent import ValidatorAgent
+from services.data_service import DataService
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +34,15 @@ class PurchaseAgent(BaseAgent):
         "روی کمبود موجودی، تأمین‌کنندگان، قیمت خرید و درخواست‌های خرید تمرکز کن. "
         "درخواست pending را با خرید تأیید/دریافت‌شده اشتباه نگیر."
     )
+
+    def __init__(
+        self,
+        data_service: DataService,
+        llm: LLMClient,
+        validator: Optional[ValidatorAgent] = None,
+    ):
+        super().__init__(data_service, llm)
+        self.validator = validator or ValidatorAgent(data_service, llm)
 
     def build_chat_context(self) -> dict:
         low = self.data.get_low_stock_products()
@@ -125,9 +137,13 @@ class PurchaseAgent(BaseAgent):
                 if isinstance(recs, list) and recs:
                     recommendations = self._normalize_recs(recs, low_items)
 
+        valid_recommendations, validation = self.validator.validate_purchase_recommendations(
+            recommendations,
+            eligible_products=low_items,
+        )
         actions_taken: List[Dict[str, Any]] = []
-        if apply and recommendations:
-            for rec in recommendations:
+        if apply and valid_recommendations:
+            for rec in valid_recommendations:
                 payload = {
                     "supplier_id": rec.get("supplier_id") or "",
                     "product_id": rec.get("product_id"),
@@ -157,13 +173,24 @@ class PurchaseAgent(BaseAgent):
                     }
                 )
 
+        if apply:
+            for issue in validation["issues"]:
+                actions_taken.append(
+                    {
+                        "product_id": issue.get("product_id") or issue["request_id"],
+                        "status": "blocked",
+                        "reason": "؛ ".join(issue["reasons"]),
+                    }
+                )
+
         elapsed = round(time.perf_counter() - start, 4)
         msg = (
-            f"{len(recommendations)} پیشنهاد خرید آماده شد"
+            f"{len(valid_recommendations)} پیشنهاد خرید معتبر از "
+            f"{len(recommendations)} مورد آماده شد"
             + (f" و {sum(1 for a in actions_taken if a.get('status') == 'created')} درخواست ثبت شد." if apply else ".")
         )
         result = AgentResult(
-            True,
+            not bool(validation.get("errors")),
             self.name,
             action,
             msg,
@@ -173,6 +200,8 @@ class PurchaseAgent(BaseAgent):
             used_llm=used_llm,
             execution_time=elapsed,
             raw_llm=raw_llm,
+            validation=validation,
+            errors=list(validation.get("errors") or []),
         )
         self._log(action, {"apply": apply, "goal": user_goal}, result)
         return result
@@ -236,20 +265,22 @@ class PurchaseAgent(BaseAgent):
             try:
                 qty = float(raw.get("suggested_quantity") or 0)
             except (TypeError, ValueError):
-                qty = 0
-            if qty <= 0:
-                continue
+                qty = raw.get("suggested_quantity")
+            try:
+                unit_price = float(
+                    raw.get("unit_price")
+                    if raw.get("unit_price") is not None
+                    else (base.get("purchase_price") or 0)
+                )
+            except (TypeError, ValueError):
+                unit_price = raw.get("unit_price")
             out.append(
                 {
                     "product_id": pid,
                     "product_name": raw.get("product_name") or base.get("product_name"),
                     "suggested_quantity": qty,
                     "supplier_id": raw.get("supplier_id") or base.get("supplier_id") or "",
-                    "unit_price": float(
-                        raw.get("unit_price")
-                        if raw.get("unit_price") is not None
-                        else (base.get("purchase_price") or 0)
-                    ),
+                    "unit_price": unit_price,
                     "reason": raw.get("reason") or "پیشنهاد مدل",
                     "available_quantity": base.get("available_quantity"),
                     "minimum_stock": base.get("minimum_stock"),

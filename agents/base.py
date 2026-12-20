@@ -31,6 +31,7 @@ class AgentResult:
     execution_time: float = 0.0
     raw_llm: Optional[Dict[str, Any]] = None
     errors: List[str] = field(default_factory=list)
+    validation: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -45,6 +46,7 @@ class AgentResult:
             "execution_time": self.execution_time,
             "raw_llm": self.raw_llm,
             "errors": self.errors,
+            "validation": self.validation,
         }
 
 
