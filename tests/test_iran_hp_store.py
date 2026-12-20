@@ -98,6 +98,124 @@ def test_default_catalog_is_configurable_and_estimates_follow_live_usd():
     )
 
 
+def test_unpriced_server_uses_same_or_nearest_generation_prices():
+    priced_server = _product(
+        "server-10",
+        "HPE ProLiant DL380 Gen10 8SFF",
+        "server",
+        price=200_000_000,
+    )
+    priced_server.update(generation=10, price_max=400_000_000)
+    unpriced_same_generation = _product(
+        "server-10-unpriced",
+        "HPE ProLiant DL360 Gen10 8SFF",
+        "server",
+        price=0,
+    )
+    unpriced_same_generation.update(
+        generation=10,
+        price_min=0,
+        price_max=0,
+        price_is_estimate=False,
+    )
+    unpriced_nearest_generation = _product(
+        "server-11-unpriced",
+        "HPE ProLiant DL380 Gen11 8SFF",
+        "server",
+        price=0,
+    )
+    unpriced_nearest_generation.update(
+        generation=11,
+        price_min=0,
+        price_max=0,
+        price_is_estimate=False,
+    )
+
+    estimated = catalog_service._estimate_unpriced_server_prices(
+        [
+            priced_server,
+            unpriced_same_generation,
+            unpriced_nearest_generation,
+        ]
+    )
+    same_generation = estimated[1]
+    nearest_generation = estimated[2]
+
+    assert same_generation["price_min"] == 200_000_000
+    assert same_generation["price_max"] == 400_000_000
+    assert same_generation["price_is_estimate"]
+    assert same_generation["price_estimate_basis"] == "similar_generation"
+    assert nearest_generation["price_is_estimate"]
+    assert nearest_generation["price_estimate_basis"] == "nearest_generation"
+    assert nearest_generation["price_estimate_reference_generation"] == 10
+
+
+def test_last_known_catalog_is_returned_as_estimated_when_refresh_fails(monkeypatch):
+    class LiveCatalogResponse:
+        headers = {"X-WP-TotalPages": "1"}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return [
+                {
+                    "id": 1001,
+                    "name": "HPE ProLiant DL380 Gen10 8SFF",
+                    "categories": [{"id": 2321, "name": "سرور HP"}],
+                    "prices": {"price": "200000000"},
+                    "images": [],
+                    "is_in_stock": True,
+                }
+            ]
+
+    class InvalidCatalogResponse:
+        headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {}
+
+    class ToggleShopClient:
+        fail = False
+
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+        def get(self, *args, **kwargs):
+            if self.fail:
+                return InvalidCatalogResponse()
+            return LiveCatalogResponse()
+
+    monkeypatch.setattr(catalog_service.httpx, "Client", ToggleShopClient)
+    catalog_service.load_iran_hp_catalog.clear()
+    catalog_service._last_good_catalog_state.clear()
+    try:
+        live_snapshot = catalog_service.load_iran_hp_catalog()
+        ToggleShopClient.fail = True
+        catalog_service.load_iran_hp_catalog.clear()
+        stale_snapshot = catalog_service.load_iran_hp_catalog()
+    finally:
+        catalog_service.load_iran_hp_catalog.clear()
+        catalog_service._last_good_catalog_state.clear()
+
+    stale_server = stale_snapshot.products[0]
+    assert live_snapshot.is_live
+    assert not stale_snapshot.is_live
+    assert stale_server["price_is_estimate"]
+    assert stale_server["price_estimate_basis"] == "last_known"
+    assert not stale_server["availability_confirmed"]
+    assert not stale_server["in_stock"]
+
+
 def test_catalog_returns_default_sample_when_live_response_is_invalid(monkeypatch):
     class InvalidCatalogResponse:
         headers = {}
@@ -123,10 +241,12 @@ def test_catalog_returns_default_sample_when_live_response_is_invalid(monkeypatc
 
     monkeypatch.setattr(catalog_service.httpx, "Client", OfflineShopClient)
     catalog_service.load_iran_hp_catalog.clear()
+    catalog_service._last_good_catalog_state.clear()
     try:
         snapshot = catalog_service.load_iran_hp_catalog()
     finally:
         catalog_service.load_iran_hp_catalog.clear()
+        catalog_service._last_good_catalog_state.clear()
 
     assert not snapshot.is_live
     assert snapshot.notice

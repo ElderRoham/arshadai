@@ -45,6 +45,11 @@ class USDMarketRate(NamedTuple):
     notice: str
 
 
+@st.cache_resource(max_entries=1, show_spinner=False)
+def _last_good_catalog_state() -> Dict[str, Any]:
+    return {}
+
+
 def _plain_text(value: Any) -> str:
     text = html.unescape(re.sub(r"<[^>]*>", " ", str(value or "")))
     return re.sub(r"\s+", " ", text).strip()
@@ -284,6 +289,8 @@ def _default_catalog() -> List[Dict[str, Any]]:
             "variation_options": [],
         },
     ]
+    for product in snapshot:
+        product["price_estimate_basis"] = "sample_snapshot"
     return snapshot
 
 
@@ -303,6 +310,121 @@ def adjust_default_prices_for_usd(
         item["price_estimate_basis"] = "current_usd"
         adjusted.append(item)
     return adjusted
+
+
+def _estimate_unpriced_server_prices(
+    products: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    priced_servers = [
+        item
+        for item in products
+        if item.get("product_type") == "server"
+        and int(item.get("price_min") or item.get("price") or 0) > 0
+        and int(item.get("price_max") or item.get("price") or 0) > 0
+    ]
+    estimated: List[Dict[str, Any]] = []
+    for product in products:
+        item = dict(product)
+        if item.get("product_type") != "server":
+            estimated.append(item)
+            continue
+        if (
+            int(item.get("price_min") or item.get("price") or 0) > 0
+            and int(item.get("price_max") or item.get("price") or 0) > 0
+        ):
+            estimated.append(item)
+            continue
+        if not priced_servers:
+            estimated.append(item)
+            continue
+
+        generation = item.get("generation")
+        same_generation = [
+            server
+            for server in priced_servers
+            if server.get("generation") == generation
+        ]
+        if same_generation:
+            comparables = same_generation
+            estimate_basis = "similar_generation"
+            reference_generation = generation
+        elif isinstance(generation, int):
+            generations = [
+                server["generation"]
+                for server in priced_servers
+                if isinstance(server.get("generation"), int)
+            ]
+            if not generations:
+                comparables = priced_servers
+                estimate_basis = "catalog_range"
+                reference_generation = None
+            else:
+                reference_generation = min(
+                    generations,
+                    key=lambda candidate: abs(candidate - generation),
+                )
+                comparables = [
+                    server
+                    for server in priced_servers
+                    if server.get("generation") == reference_generation
+                ]
+                estimate_basis = "nearest_generation"
+        else:
+            comparables = priced_servers
+            estimate_basis = "catalog_range"
+            reference_generation = None
+
+        lows = [
+            int(server.get("price_min") or server.get("price") or 0)
+            for server in comparables
+        ]
+        highs = [
+            int(server.get("price_max") or server.get("price") or 0)
+            for server in comparables
+        ]
+        price_min = min(lows)
+        price_max = max(highs)
+        if price_min == price_max:
+            price_min = round(price_min * 0.85 / 10_000) * 10_000
+            price_max = round(price_max * 1.15 / 10_000) * 10_000
+        item["price_min"] = price_min
+        item["price_max"] = price_max
+        item["price"] = (price_min + price_max) // 2
+        item["price_is_estimate"] = True
+        item["price_estimate_basis"] = estimate_basis
+        item["price_estimate_reference_generation"] = reference_generation
+        item["price_estimate_reference_count"] = len(comparables)
+        estimated.append(item)
+    return estimated
+
+
+def _offline_catalog_snapshot(notice: str) -> IranHPCatalogSnapshot:
+    last_good = _last_good_catalog_state().get("snapshot")
+    if isinstance(last_good, IranHPCatalogSnapshot):
+        products = []
+        for product in last_good.products:
+            item = dict(product)
+            has_price = bool(item.get("price_min") or item.get("price_max"))
+            item["price_is_estimate"] = has_price
+            item["price_estimate_basis"] = "last_known" if has_price else None
+            item["availability_confirmed"] = False
+            item["in_stock"] = False
+            products.append(item)
+        return IranHPCatalogSnapshot(
+            products,
+            last_good.refreshed_at,
+            False,
+            (
+                f"{notice} قیمت‌های آخرین دریافت ({last_good.refreshed_at}) "
+                "به‌صورت تخمینی نمایش داده می‌شوند."
+            ),
+        )
+    return IranHPCatalogSnapshot(
+        _default_catalog(),
+        USD_RATE_SNAPSHOT_DATE,
+        False,
+        notice,
+    )
 
 
 def _parse_usd_market_rate(page_html: str) -> int:
@@ -390,18 +512,10 @@ def load_iran_hp_catalog() -> IranHPCatalogSnapshot:
                     raise IranHPCatalogError("یکی از صفحات کاتالوگ معتبر نیست.")
                 raw_products.extend(page_products)
     except IranHPCatalogError as exc:
-        return IranHPCatalogSnapshot(
-            _default_catalog(),
-            USD_RATE_SNAPSHOT_DATE,
-            False,
-            str(exc),
-        )
+        return _offline_catalog_snapshot(str(exc))
     except (httpx.HTTPError, ValueError):
-        return IranHPCatalogSnapshot(
-            _default_catalog(),
-            USD_RATE_SNAPSHOT_DATE,
-            False,
-            "دریافت قیمت روز از سایت ایران HP ناموفق بود.",
+        return _offline_catalog_snapshot(
+            "دریافت قیمت روز از سایت ایران HP ناموفق بود."
         )
 
     for raw in raw_products:
@@ -410,19 +524,19 @@ def load_iran_hp_catalog() -> IranHPCatalogSnapshot:
             if product:
                 products.append(product)
     if not products:
-        return IranHPCatalogSnapshot(
-            _default_catalog(),
-            USD_RATE_SNAPSHOT_DATE,
-            False,
-            "کالای قابل‌نمایشی از کاتالوگ ایران HP دریافت نشد.",
+        return _offline_catalog_snapshot(
+            "کالای قابل‌نمایشی از کاتالوگ ایران HP دریافت نشد."
         )
 
-    return IranHPCatalogSnapshot(
+    products = _estimate_unpriced_server_prices(products)
+    snapshot = IranHPCatalogSnapshot(
         products,
         datetime.now().astimezone().strftime("%Y-%m-%d %H:%M"),
         True,
         "",
     )
+    _last_good_catalog_state()["snapshot"] = snapshot
+    return snapshot
 
 
 def is_configurable_server(product: Dict[str, Any]) -> bool:

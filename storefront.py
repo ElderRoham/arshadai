@@ -205,10 +205,16 @@ def _render_product_gallery(
                 )
                 st.markdown(f"**{product_price_label(product)}**")
                 if product.get("price_is_estimate"):
-                    estimate_basis = (
-                        "تعدیل‌شده با نرخ دلار آزاد"
-                        if product.get("price_estimate_basis") == "current_usd"
-                        else "نمونهٔ ثابت"
+                    estimate_basis = {
+                        "current_usd": "تعدیل‌شده با نرخ دلار آزاد",
+                        "last_known": "آخرین قیمت مشاهده‌شده",
+                        "similar_generation": "مقایسه با سرورهای هم‌نسل",
+                        "nearest_generation": "مقایسه با نزدیک‌ترین نسل موجود",
+                        "catalog_range": "برآورد از سرورهای قیمت‌دار کاتالوگ",
+                        "sample_snapshot": "نمونهٔ ثابت",
+                    }.get(
+                        str(product.get("price_estimate_basis")),
+                        "نمونهٔ تخمینی",
                     )
                     st.caption(f"قیمت {estimate_basis} است و باید تأیید شود.")
                 if kind == "server" and is_configurable_server(product):
@@ -873,7 +879,14 @@ def render_store(
     catalog_snapshot = load_iran_hp_catalog()
     usd_market_rate = load_usd_market_rate()
     catalog = catalog_snapshot.products
-    if not catalog_snapshot.is_live and usd_market_rate.is_live:
+    if (
+        not catalog_snapshot.is_live
+        and usd_market_rate.is_live
+        and any(
+            item.get("price_estimate_basis") == "sample_snapshot"
+            for item in catalog
+        )
+    ):
         catalog = adjust_default_prices_for_usd(
             catalog,
             usd_market_rate.rate_toman,
@@ -888,17 +901,35 @@ def render_store(
         catalog_col, rate_col = st.columns(2)
         with catalog_col:
             if catalog_snapshot.is_live:
-                st.metric("قیمت محصولات", "دریافت‌شده از سایت")
+                estimated_count = sum(
+                    bool(item.get("price_is_estimate"))
+                    for item in catalog
+                )
+                st.metric(
+                    "قیمت محصولات",
+                    (
+                        f"قیمت سایت + {estimated_count} برآورد"
+                        if estimated_count
+                        else "دریافت‌شده از سایت"
+                    ),
+                )
                 st.caption(
                     f"منبع: Iran HP · آخرین دریافت: {catalog_snapshot.refreshed_at}"
                 )
+                if estimated_count:
+                    st.caption(
+                        "قیمت مدل‌های بدون نرخ مستقیم از مدل‌های هم‌نسل یا نزدیک برآورد شده‌اند."
+                    )
             else:
                 st.metric("قیمت محصولات", "نمونه / تخمینی")
                 st.caption(
                     f"{catalog_snapshot.notice} "
                     "قیمت و موجودی نهایی را با فروش تأیید کنید."
                 )
-                if usd_market_rate.is_live:
+                if any(
+                    item.get("price_estimate_basis") == "current_usd"
+                    for item in catalog
+                ):
                     st.caption(
                         "مبالغ نمونه با نرخ دلار آزاد امروز تعدیل شده‌اند؛ "
                         "این محاسبه قیمت قطعی نیست."
