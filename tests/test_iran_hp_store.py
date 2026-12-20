@@ -11,7 +11,7 @@ from services.order_delivery import (
     normalize_iranian_mobile,
     send_telegram_order,
 )
-from storefront import _offline_advice, product_price_label
+from storefront import _fallback_image, _offline_advice, product_price_label
 
 
 def _product(product_id, name, product_type, *, stock=True, price=100):
@@ -61,6 +61,25 @@ def test_normalize_product_keeps_site_price_and_rejects_external_image():
     assert not product["price_is_estimate"]
     assert product["image_url"] == ""
     assert product_price_label(product) == "از 120,000,000 تا 220,000,000 تومان"
+
+
+def test_server_fallback_uses_bundled_official_model_photos():
+    dl360_photo = _fallback_image(
+        {"product_type": "server", "name": "HPE ProLiant DL360 Gen10"}
+    )
+    dl380_photo = _fallback_image(
+        {"product_type": "server", "name": "HPE ProLiant DL380 Gen10"}
+    )
+    dl560_photo = _fallback_image(
+        {"product_type": "server", "name": "HPE ProLiant DL560 Gen10"}
+    )
+
+    assert dl360_photo.name == "server-dl360-gen10.jpg"
+    assert dl380_photo.name == "server-dl380-gen10.jpg"
+    assert dl560_photo.name == "server-dl560-gen10.webp"
+    assert dl360_photo.is_file()
+    assert dl380_photo.is_file()
+    assert dl560_photo.is_file()
 
 
 def test_usd_rate_parser_reads_market_rate_in_persian_digits():

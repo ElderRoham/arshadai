@@ -32,6 +32,9 @@ ASSET_DIR = Path(__file__).resolve().parent / "assets"
 FALLBACK_IMAGES = {
     "server": ASSET_DIR / "server-rack.svg",
     "tower": ASSET_DIR / "server-tower.svg",
+    "dl360-gen10": ASSET_DIR / "server-dl360-gen10.jpg",
+    "dl380-gen10": ASSET_DIR / "server-dl380-gen10.jpg",
+    "dl560-gen10": ASSET_DIR / "server-dl560-gen10.webp",
     "parts": ASSET_DIR / "server-components.svg",
 }
 SECTION_LABELS = {
@@ -78,10 +81,53 @@ STORE_MOTION_STYLES = """
 }
 .st-key-iran_hp_advisor_messages {
     animation: iran-hp-card-enter 300ms ease both;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+}
+.st-key-iran_hp_advisor_popover {
+    position: fixed !important;
+    left: 1.25rem !important;
+    right: auto !important;
+    bottom: 1.25rem !important;
+    z-index: 1000;
+    width: 3.5rem !important;
+}
+.st-key-iran_hp_advisor_popover [data-testid="stPopoverButton"] {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 3.5rem;
+    height: 3.5rem;
+    min-height: 3.5rem;
+    padding: 0;
+    border-radius: 50%;
+}
+.st-key-iran_hp_advisor_popover [data-testid="stPopoverButton"] [data-testid="stMarkdownContainer"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+.st-key-iran_hp_advisor_popover [data-testid="stPopoverButton"] > div[aria-hidden="true"] {
+    display: none;
+}
+.st-key-iran_hp_advisor_popover [data-testid="stPopoverButton"] [data-testid="stIconMaterial"] {
+    font-size: 1.4rem;
 }
 .st-key-iran_hp_advisor_popover button {
     border-radius: 999px;
     animation: iran-hp-advisor-pulse 2.4s ease-in-out infinite;
+}
+@media (max-width: 640px) {
+    .st-key-iran_hp_advisor_popover {
+        left: 0.75rem !important;
+        bottom: 0.75rem !important;
+    }
 }
 @media (prefers-reduced-motion: reduce) {
     .st-key-iran-hp-hero,
@@ -141,6 +187,13 @@ def product_price_label(product: Dict[str, Any]) -> str:
 def _fallback_image(product: Dict[str, Any]) -> Path:
     if product.get("product_type") == "server":
         name = str(product.get("name") or "").casefold()
+        if "gen10" in name:
+            if "dl360" in name:
+                return FALLBACK_IMAGES["dl360-gen10"]
+            if "dl560" in name:
+                return FALLBACK_IMAGES["dl560-gen10"]
+            if "dl380" in name:
+                return FALLBACK_IMAGES["dl380-gen10"]
         return FALLBACK_IMAGES["tower"] if "ml350" in name else FALLBACK_IMAGES["server"]
     return FALLBACK_IMAGES["parts"]
 
@@ -792,7 +845,6 @@ def _render_advisor(
                 )
             message_history = st.container(
                 height=140,
-                border=True,
                 key="iran_hp_advisor_messages",
             )
 
