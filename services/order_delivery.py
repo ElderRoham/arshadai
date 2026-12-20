@@ -52,6 +52,7 @@ def build_order_message(
         f"شماره تماس مشتری: {phone}",
         "",
     ]
+    estimate_included = False
     for index, entry in enumerate(cart, start=1):
         lines.append(f"درخواست {index}:")
         for item in entry.get("items", []):
@@ -59,13 +60,26 @@ def build_order_message(
             if not product:
                 continue
             quantity = int(item.get("quantity") or 1)
+            price_label = (
+                "برآورد نمونه"
+                if product.get("price_is_estimate")
+                else "قیمت سایت"
+            )
+            estimate_included = estimate_included or bool(
+                product.get("price_is_estimate")
+            )
             lines.append(
                 f"• {product['name']} — تعداد: {quantity} — "
-                f"قیمت سایت: {_price_label(product)}"
+                f"{price_label}: {_price_label(product)}"
             )
         if entry.get("server_id"):
             lines.append("  (کانفیگ بر اساس قطعات انتخاب‌شده؛ تأیید نهایی با فروش)")
         lines.append("")
+    if estimate_included:
+        lines.append(
+            "توجه: برآوردهای نمونه بر اساس snapshot و نرخ دلار نمایش داده شده‌اند؛ "
+            "قیمت و موجودی نهایی نیازمند تأیید فروش است."
+        )
     lines.append("قیمت و موجودی نهایی نیازمند تأیید فروش است.")
     return "\n".join(lines)
 

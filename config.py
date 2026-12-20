@@ -47,16 +47,6 @@ class Settings(BaseSettings):
         alias="TELEGRAM_CHAT_ID",
         repr=False,
     )
-    management_password: SecretStr = Field(
-        default=SecretStr(""),
-        alias="MANAGEMENT_PASSWORD",
-        repr=False,
-    )
-    management_username: str = Field(
-        default="administrator",
-        alias="MANAGEMENT_USERNAME",
-    )
-
     log_dir: str = "logs"
     backup_dir: str = "backups"
 

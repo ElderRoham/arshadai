@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional
 from urllib.parse import urlparse
 
 import httpx
@@ -14,6 +14,9 @@ import streamlit as st
 
 SITE_URL = "https://iranhpserver.com"
 STORE_API_URL = f"{SITE_URL}/wp-json/wc/store/v1/products"
+USD_RATE_URL = "https://alanchand.com/currencies-price/usd"
+USD_RATE_SNAPSHOT_TOMAN = 292_750
+USD_RATE_SNAPSHOT_DATE = "2026-12-20"
 CATALOG_CATEGORY_TYPES = {
     2321: "server",
     2318: "cpu",
@@ -26,6 +29,20 @@ CATALOG_CATEGORY_TYPES = {
 
 class IranHPCatalogError(RuntimeError):
     """Raised when Iran HP's public product catalog cannot be read."""
+
+
+class IranHPCatalogSnapshot(NamedTuple):
+    products: List[Dict[str, Any]]
+    refreshed_at: str
+    is_live: bool
+    notice: str
+
+
+class USDMarketRate(NamedTuple):
+    rate_toman: int
+    refreshed_at: str
+    is_live: bool
+    notice: str
 
 
 def _plain_text(value: Any) -> str:
@@ -111,6 +128,8 @@ def normalize_product(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "price_max": price_max,
         "currency": str(price_data.get("currency_suffix") or " تومان").strip(),
         "in_stock": bool(raw.get("is_in_stock")),
+        "availability_confirmed": True,
+        "price_is_estimate": False,
         "image_url": _site_url(first_image.get("src")),
         "image_alt": _plain_text(first_image.get("alt")) or name,
         "product_url": _site_url(raw.get("permalink")),
@@ -125,8 +144,223 @@ def _amount(value: Any) -> int:
         return 0
 
 
+def _default_catalog() -> List[Dict[str, Any]]:
+    """Return a dated, clearly marked snapshot for when the live shop is offline."""
+    snapshot = [
+        {
+            "id": "sample-dl380-gen10-8sff",
+            "sku": "نمونه-سرور-۱۰",
+            "name": "HPE ProLiant DL380 Gen10 8SFF",
+            "slug": "proliant-dl380-gen10-8sff-new",
+            "product_type": "server",
+            "category_ids": {2321},
+            "categories": ["سرور HP"],
+            "generation": 10,
+            "description": "قیمت نمونهٔ ثبت‌شده از کاتالوگ Iran HP",
+            "price": 184_500_000,
+            "price_min": 184_500_000,
+            "price_max": 699_500_000,
+            "currency": "تومان",
+            "in_stock": False,
+            "availability_confirmed": False,
+            "price_is_estimate": True,
+            "image_url": "",
+            "image_alt": "سرور HPE ProLiant DL380 Gen10",
+            "product_url": (
+                f"{SITE_URL}/product/proliant-dl380-g10-8sff-new/"
+            ),
+            "variation_options": [],
+        },
+        {
+            "id": "sample-xeon-gold-5218r",
+            "sku": "نمونه-پردازنده",
+            "name": "پردازنده Intel Xeon Gold 5218R",
+            "slug": "intel-xeon-gold-5218r",
+            "product_type": "cpu",
+            "category_ids": {2318},
+            "categories": ["پردازنده سرور"],
+            "generation": 10,
+            "description": "قیمت نمونهٔ ثبت‌شده از کاتالوگ Iran HP",
+            "price": 43_000_000,
+            "price_min": 43_000_000,
+            "price_max": 43_000_000,
+            "currency": "تومان",
+            "in_stock": False,
+            "availability_confirmed": False,
+            "price_is_estimate": True,
+            "image_url": "",
+            "image_alt": "پردازنده Intel Xeon Gold 5218R",
+            "product_url": f"{SITE_URL}/product/intel-xeon-gold-5218r/",
+            "variation_options": [],
+        },
+        {
+            "id": "sample-ram-64gb-ddr4",
+            "sku": "نمونه-رم",
+            "name": "رم سرور HPE 64GB 2933MHz PC4 DDR4",
+            "slug": "hp-64gb-2933mhz-pc4-server-ram",
+            "product_type": "memory",
+            "category_ids": {2320},
+            "categories": ["رم سرور"],
+            "generation": 10,
+            "description": "قیمت نمونهٔ ثبت‌شده از کاتالوگ Iran HP",
+            "price": 12_000_000,
+            "price_min": 12_000_000,
+            "price_max": 12_000_000,
+            "currency": "تومان",
+            "in_stock": False,
+            "availability_confirmed": False,
+            "price_is_estimate": True,
+            "image_url": "",
+            "image_alt": "رم سرور HPE 64GB DDR4",
+            "product_url": (
+                f"{SITE_URL}/product/hp-64gb-2933mhz-pc4-server-ram/"
+            ),
+            "variation_options": [],
+        },
+        {
+            "id": "sample-sas-2tb-sff",
+            "sku": "نمونه-هارد",
+            "name": "هارد سرور HP SAS 2TB 2.5 اینچی",
+            "slug": "hp-server-hdd-sas-2tb",
+            "product_type": "storage",
+            "category_ids": {2330},
+            "categories": ["هارد سرور"],
+            "generation": None,
+            "description": "قیمت نمونه؛ موجودی زنده در دسترس نیست",
+            "price": 2_900_000,
+            "price_min": 2_900_000,
+            "price_max": 2_900_000,
+            "currency": "تومان",
+            "in_stock": False,
+            "availability_confirmed": False,
+            "price_is_estimate": True,
+            "image_url": "",
+            "image_alt": "هارد سرور HP SAS 2TB",
+            "product_url": f"{SITE_URL}/product/hp-server-hdd-sas-2tb/",
+            "variation_options": [],
+        },
+        {
+            "id": "sample-nvme-16tb",
+            "sku": "نمونه-ssd",
+            "name": "حافظه SSD 1.6TB NVMe New",
+            "slug": "ssd-1-6tb-nvme-new",
+            "product_type": "storage",
+            "category_ids": {2330},
+            "categories": ["هارد سرور"],
+            "generation": None,
+            "description": "قیمت نمونهٔ ثبت‌شده از کاتالوگ Iran HP",
+            "price": 41_000_000,
+            "price_min": 41_000_000,
+            "price_max": 41_000_000,
+            "currency": "تومان",
+            "in_stock": False,
+            "availability_confirmed": False,
+            "price_is_estimate": True,
+            "image_url": "",
+            "image_alt": "حافظه SSD 1.6TB NVMe",
+            "product_url": f"{SITE_URL}/product/ssd-1-6tb-nvme-new/",
+            "variation_options": [],
+        },
+        {
+            "id": "sample-raid-p840",
+            "sku": "نمونه-رید",
+            "name": "کنترلر RAID HPE Smart Array P840",
+            "slug": "hp-smart-array-p840",
+            "product_type": "controller",
+            "category_ids": {2325},
+            "categories": ["کنترلر RAID"],
+            "generation": None,
+            "description": "قیمت نمونهٔ ثبت‌شده از کاتالوگ Iran HP",
+            "price": 5_500_000,
+            "price_min": 5_500_000,
+            "price_max": 5_500_000,
+            "currency": "تومان",
+            "in_stock": False,
+            "availability_confirmed": False,
+            "price_is_estimate": True,
+            "image_url": "",
+            "image_alt": "کنترلر RAID HPE Smart Array P840",
+            "product_url": f"{SITE_URL}/product/hp-smart-array-p840/",
+            "variation_options": [],
+        },
+    ]
+    return snapshot
+
+
+def adjust_default_prices_for_usd(
+    products: List[Dict[str, Any]],
+    usd_rate_toman: int,
+) -> List[Dict[str, Any]]:
+    """Scale sample prices by the current free-market rate, never live prices."""
+    factor = usd_rate_toman / USD_RATE_SNAPSHOT_TOMAN
+    adjusted: List[Dict[str, Any]] = []
+    for product in products:
+        item = dict(product)
+        for field in ("price", "price_min", "price_max"):
+            amount = int(item.get(field) or 0)
+            if amount:
+                item[field] = round(amount * factor / 10_000) * 10_000
+        item["price_estimate_basis"] = "current_usd"
+        adjusted.append(item)
+    return adjusted
+
+
+def _parse_usd_market_rate(page_html: str) -> int:
+    meta = re.search(
+        r'<meta\b(?=[^>]*\bname=["\']description["\'])([^>]*)>',
+        page_html,
+        re.IGNORECASE,
+    )
+    if not meta:
+        raise ValueError("نرخ دلار در توضیحات منبع پیدا نشد.")
+    content = re.search(
+        r'\bcontent=["\']([^"\']+)["\']',
+        meta.group(1),
+        re.IGNORECASE,
+    )
+    if not content:
+        raise ValueError("توضیحات نرخ دلار قالب معتبر ندارد.")
+    description = html.unescape(content.group(1))
+    match = re.search(r"در بازار\s*([\d,٬]+)\s*تومان", description)
+    if not match:
+        raise ValueError("قیمت فروش دلار در صفحه پیدا نشد.")
+    digits = match.group(1).translate(
+        str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+    )
+    rate = int(re.sub(r"[,\u066c]", "", digits))
+    if not 50_000 <= rate <= 10_000_000:
+        raise ValueError("نرخ دلار خارج از محدودهٔ معتبر است.")
+    return rate
+
+
 @st.cache_data(ttl=900, max_entries=1, show_spinner=False)
-def load_iran_hp_catalog() -> Tuple[List[Dict[str, Any]], str]:
+def load_usd_market_rate() -> USDMarketRate:
+    """Load Tehran free-market USD/Toman rate, with a dated display fallback."""
+    try:
+        with httpx.Client(
+            timeout=12.0,
+            headers={"User-Agent": "IranHPStorefront/1.0"},
+        ) as client:
+            response = client.get(USD_RATE_URL)
+            response.raise_for_status()
+            rate = _parse_usd_market_rate(response.text)
+    except (httpx.HTTPError, ValueError):
+        return USDMarketRate(
+            USD_RATE_SNAPSHOT_TOMAN,
+            USD_RATE_SNAPSHOT_DATE,
+            False,
+            "دریافت نرخ لحظه‌ای دلار ممکن نبود؛ نرخ نمونه نمایش داده می‌شود.",
+        )
+    return USDMarketRate(
+        rate,
+        datetime.now().astimezone().strftime("%Y-%m-%d %H:%M"),
+        True,
+        "",
+    )
+
+
+@st.cache_data(ttl=900, max_entries=1, show_spinner=False)
+def load_iran_hp_catalog() -> IranHPCatalogSnapshot:
     """Load HPE servers and parts with current prices and image URLs."""
     products: List[Dict[str, Any]] = []
     try:
@@ -155,12 +389,20 @@ def load_iran_hp_catalog() -> Tuple[List[Dict[str, Any]], str]:
                 if not isinstance(page_products, list):
                     raise IranHPCatalogError("یکی از صفحات کاتالوگ معتبر نیست.")
                 raw_products.extend(page_products)
-    except IranHPCatalogError:
-        raise
-    except (httpx.HTTPError, ValueError) as exc:
-        raise IranHPCatalogError(
-            "دریافت قیمت روز از سایت ایران HP ناموفق بود؛ لطفاً بعداً دوباره تلاش کنید."
-        ) from exc
+    except IranHPCatalogError as exc:
+        return IranHPCatalogSnapshot(
+            _default_catalog(),
+            USD_RATE_SNAPSHOT_DATE,
+            False,
+            str(exc),
+        )
+    except (httpx.HTTPError, ValueError):
+        return IranHPCatalogSnapshot(
+            _default_catalog(),
+            USD_RATE_SNAPSHOT_DATE,
+            False,
+            "دریافت قیمت روز از سایت ایران HP ناموفق بود.",
+        )
 
     for raw in raw_products:
         if isinstance(raw, dict):
@@ -168,9 +410,19 @@ def load_iran_hp_catalog() -> Tuple[List[Dict[str, Any]], str]:
             if product:
                 products.append(product)
     if not products:
-        raise IranHPCatalogError("کالای قابل‌نمایشی از کاتالوگ ایران HP دریافت نشد.")
+        return IranHPCatalogSnapshot(
+            _default_catalog(),
+            USD_RATE_SNAPSHOT_DATE,
+            False,
+            "کالای قابل‌نمایشی از کاتالوگ ایران HP دریافت نشد.",
+        )
 
-    return products, datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+    return IranHPCatalogSnapshot(
+        products,
+        datetime.now().astimezone().strftime("%Y-%m-%d %H:%M"),
+        True,
+        "",
+    )
 
 
 def is_configurable_server(product: Dict[str, Any]) -> bool:

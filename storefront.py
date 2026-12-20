@@ -14,10 +14,12 @@ from agents.llm_client import LLMClient
 from config import get_settings
 from database.excel_manager import OperationResult
 from services.iran_hp_catalog import (
-    IranHPCatalogError,
+    USD_RATE_URL,
+    adjust_default_prices_for_usd,
     compatible_parts,
     is_configurable_server,
     load_iran_hp_catalog,
+    load_usd_market_rate,
 )
 from services.order_delivery import (
     build_order_message,
@@ -178,17 +180,37 @@ def _render_product_gallery(
                 st.markdown(f"**{product['name']}**")
                 if product.get("description"):
                     st.caption(product["description"])
-                stock_label = "موجود در سایت" if product.get("in_stock") else "ناموجود در سایت"
+                if product.get("availability_confirmed", True):
+                    stock_label = (
+                        "موجود در سایت"
+                        if product.get("in_stock")
+                        else "ناموجود در سایت"
+                    )
+                else:
+                    stock_label = "موجودی تأیید نشده"
                 st.badge(
                     stock_label,
                     icon=(
                         ":material/check_circle:"
-                        if product.get("in_stock")
+                        if product.get("availability_confirmed", True)
+                        and product.get("in_stock")
                         else ":material/info:"
                     ),
-                    color="green" if product.get("in_stock") else "orange",
+                    color=(
+                        "green"
+                        if product.get("availability_confirmed", True)
+                        and product.get("in_stock")
+                        else "orange"
+                    ),
                 )
                 st.markdown(f"**{product_price_label(product)}**")
+                if product.get("price_is_estimate"):
+                    estimate_basis = (
+                        "تعدیل‌شده با نرخ دلار آزاد"
+                        if product.get("price_estimate_basis") == "current_usd"
+                        else "نمونهٔ ثابت"
+                    )
+                    st.caption(f"قیمت {estimate_basis} است و باید تأیید شود.")
                 if kind == "server" and is_configurable_server(product):
                     if st.button(
                         "انتخاب و پیکربندی",
@@ -433,11 +455,19 @@ def _render_configurator(
         )
     with details_col:
         st.subheader(server["name"])
-        st.write(f"قیمت روز سایت: **{product_price_label(server)}**")
-        st.caption(
-            "قیمت سرور در سایت ممکن است به کانفیگ‌های آماده وابسته باشد؛ "
-            "مبلغ نهایی پس از بررسی فروش اعلام می‌شود."
+        price_title = (
+            "برآورد نمونه"
+            if server.get("price_is_estimate")
+            else "قیمت روز سایت"
         )
+        st.write(f"{price_title}: **{product_price_label(server)}**")
+        if server.get("price_is_estimate"):
+            st.caption("این مبلغ تخمینی است؛ قیمت قطعی را از تیم فروش بپرسید.")
+        else:
+            st.caption(
+                "قیمت سرور در سایت ممکن است به کانفیگ‌های آماده وابسته باشد؛ "
+                "مبلغ نهایی پس از بررسی فروش اعلام می‌شود."
+            )
     st.markdown("#### انتخاب قطعات سازگار")
     st.caption(
         "گزینه‌ها بر اساس نسل پردازنده، نوع حافظه و فرم‌فاکتور درج‌شده در کاتالوگ محدود شده‌اند. "
@@ -671,9 +701,14 @@ def _offline_advice(question: str, selected_server: Optional[Dict[str, Any]]) ->
             "بودجه و میزان رشد مورد انتظار را بگویید."
         )
     if selected_server:
+        price_label = (
+            "برآورد نمونهٔ غیرقطعی"
+            if selected_server.get("price_is_estimate")
+            else "قیمت روز سایت"
+        )
         advice += (
             f"\n\nمدل انتخاب‌شده: {selected_server['name']} "
-            f"({product_price_label(selected_server)} در سایت)."
+            f"({price_label}: {product_price_label(selected_server)})."
         )
     return advice
 
@@ -694,6 +729,9 @@ def _advisor_context(
                 "name": selected_server["name"],
                 "price": product_price_label(selected_server),
                 "in_stock": selected_server["in_stock"],
+                "price_is_estimate": selected_server.get(
+                    "price_is_estimate", False
+                ),
             },
             "compatible_catalog_options": [
                 {
@@ -701,6 +739,7 @@ def _advisor_context(
                     "category": item["product_type"],
                     "price": product_price_label(item),
                     "in_stock": item["in_stock"],
+                    "price_is_estimate": item.get("price_is_estimate", False),
                 }
                 for item in candidate_items
             ],
@@ -712,6 +751,7 @@ def _advisor_context(
                     "name": item["name"],
                     "price": product_price_label(item),
                     "in_stock": item["in_stock"],
+                    "price_is_estimate": item.get("price_is_estimate", False),
                 }
                 for item in catalog
                 if is_configurable_server(item)
@@ -778,6 +818,7 @@ def _render_advisor(
                                     "شما مشاور فنی فروشگاه ایران HP هستید و به فارسی پاسخ می‌دهید. "
                                     "در اولین پاسخ دربارهٔ کاربرد، بودجه و تعداد کاربران سؤال کنید. "
                                     "فقط قیمت‌ها و قطعات سازگار موجود در context را نام ببرید؛ "
+                                    "اگر price_is_estimate برابر true بود، قیمت را نمونه و غیرقطعی اعلام کنید. "
                                     "سازگاری، مشخصات یا موجودی را حدس نزنید. "
                                     "اگر داده کافی نیست، این محدودیت را واضح بگویید و تأیید کارشناس بخواهید. "
                                     f"دادهٔ زندهٔ کاتالوگ: {context}"
@@ -818,7 +859,10 @@ def render_store(
                 "مدل سرور را انتخاب کنید، قطعات سازگار را ببینید و درخواست قیمت روز را "
                 "برای پیگیری به تیم فروش بفرستید."
             )
-            st.caption("قیمت و موجودی محصولات به‌صورت زنده به‌روزرسانی می‌شود.")
+            st.caption(
+                "قیمت‌های سایت و نرخ دلار آزاد جداگانه نمایش داده می‌شوند؛ "
+                "برآوردهای نمونه با برچسب مشخص شده‌اند."
+            )
         with hero_right.container(key="iran-hp-hero-visual"):
             st.image(
                 str(ASSET_DIR / "server-dl560-gen10.webp"),
@@ -826,25 +870,54 @@ def render_store(
                 width="stretch",
             )
 
-    try:
-        catalog, refreshed_at = load_iran_hp_catalog()
-    except IranHPCatalogError as exc:
-        st.error(str(exc))
-        if st.button(
-            "تلاش دوباره برای دریافت کاتالوگ",
-            key="retry_iran_hp_catalog",
-            icon=":material/refresh:",
-        ):
-            load_iran_hp_catalog.clear()
-            st.rerun()
-        return
+    catalog_snapshot = load_iran_hp_catalog()
+    usd_market_rate = load_usd_market_rate()
+    catalog = catalog_snapshot.products
+    if not catalog_snapshot.is_live and usd_market_rate.is_live:
+        catalog = adjust_default_prices_for_usd(
+            catalog,
+            usd_market_rate.rate_toman,
+        )
 
     catalog_by_id = {str(item["id"]): item for item in catalog}
     st.html(_product_motion_styles(catalog))
     servers = [item for item in catalog if item.get("product_type") == "server"]
     parts = [item for item in catalog if item.get("product_type") != "server"]
     cart = st.session_state.setdefault("iran_hp_cart", [])
-    st.caption(f"قیمت و وضعیت موجودی · آخرین به‌روزرسانی: {refreshed_at}")
+    with st.container(border=True):
+        catalog_col, rate_col = st.columns(2)
+        with catalog_col:
+            if catalog_snapshot.is_live:
+                st.metric("قیمت محصولات", "دریافت‌شده از سایت")
+                st.caption(
+                    f"منبع: Iran HP · آخرین دریافت: {catalog_snapshot.refreshed_at}"
+                )
+            else:
+                st.metric("قیمت محصولات", "نمونه / تخمینی")
+                st.caption(
+                    f"{catalog_snapshot.notice} "
+                    "قیمت و موجودی نهایی را با فروش تأیید کنید."
+                )
+                if usd_market_rate.is_live:
+                    st.caption(
+                        "مبالغ نمونه با نرخ دلار آزاد امروز تعدیل شده‌اند؛ "
+                        "این محاسبه قیمت قطعی نیست."
+                    )
+        with rate_col:
+            st.metric(
+                "نرخ فروش دلار آزاد",
+                f"{usd_market_rate.rate_toman:,.0f} تومان",
+            )
+            if usd_market_rate.is_live:
+                st.caption(
+                    f"منبع: [الان‌چند]({USD_RATE_URL}) · "
+                    f"دریافت: {usd_market_rate.refreshed_at}"
+                )
+            else:
+                st.caption(
+                    f"نرخ نمونهٔ ثابت ({usd_market_rate.refreshed_at}). "
+                    f"{usd_market_rate.notice}"
+                )
 
     section_key = (
         "store_section_config"
@@ -887,6 +960,7 @@ def render_store(
         icon=":material/refresh:",
     ):
         load_iran_hp_catalog.clear()
+        load_usd_market_rate.clear()
         st.rerun()
 
     selected_server = catalog_by_id.get(

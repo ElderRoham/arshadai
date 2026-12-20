@@ -1,12 +1,17 @@
 """Focused tests for the live storefront's catalog and order helpers."""
 
-from services.iran_hp_catalog import compatible_parts, normalize_product
+import services.iran_hp_catalog as catalog_service
+from services.iran_hp_catalog import (
+    compatible_parts,
+    is_configurable_server,
+    normalize_product,
+)
 from services.order_delivery import (
     build_order_message,
     normalize_iranian_mobile,
     send_telegram_order,
 )
-from storefront import product_price_label
+from storefront import _offline_advice, product_price_label
 
 
 def _product(product_id, name, product_type, *, stock=True, price=100):
@@ -52,8 +57,80 @@ def test_normalize_product_keeps_site_price_and_rejects_external_image():
     assert product["generation"] == 10
     assert product["price_min"] == 120_000_000
     assert product["price_max"] == 220_000_000
+    assert product["availability_confirmed"]
+    assert not product["price_is_estimate"]
     assert product["image_url"] == ""
     assert product_price_label(product) == "از 120,000,000 تا 220,000,000 تومان"
+
+
+def test_usd_rate_parser_reads_market_rate_in_persian_digits():
+    page = (
+        '<meta name="description" content="قیمت دلار امروز، در بازار '
+        '۲۹۲,۷۵۰ تومان است.">'
+    )
+
+    assert catalog_service._parse_usd_market_rate(page) == 292_750
+
+
+def test_default_catalog_is_configurable_and_estimates_follow_live_usd():
+    catalog = catalog_service._default_catalog()
+    server = next(item for item in catalog if item["product_type"] == "server")
+    assert is_configurable_server(server)
+    compatible = compatible_parts(server, catalog)
+    assert compatible["cpu"]
+    assert compatible["memory"]
+    assert compatible["storage"]
+    assert all(item["price_is_estimate"] for item in catalog)
+    assert not any(item["availability_confirmed"] for item in catalog)
+
+    doubled_prices = catalog_service.adjust_default_prices_for_usd(
+        catalog,
+        catalog_service.USD_RATE_SNAPSHOT_TOMAN * 2,
+    )
+    doubled_server = next(
+        item for item in doubled_prices if item["product_type"] == "server"
+    )
+    assert doubled_server["price_min"] == 369_000_000
+    assert doubled_server["price_max"] == 1_399_000_000
+    assert all(
+        item["price_estimate_basis"] == "current_usd"
+        for item in doubled_prices
+    )
+
+
+def test_catalog_returns_default_sample_when_live_response_is_invalid(monkeypatch):
+    class InvalidCatalogResponse:
+        headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {}
+
+    class OfflineShopClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+        def get(self, *args, **kwargs):
+            return InvalidCatalogResponse()
+
+    monkeypatch.setattr(catalog_service.httpx, "Client", OfflineShopClient)
+    catalog_service.load_iran_hp_catalog.clear()
+    try:
+        snapshot = catalog_service.load_iran_hp_catalog()
+    finally:
+        catalog_service.load_iran_hp_catalog.clear()
+
+    assert not snapshot.is_live
+    assert snapshot.notice
+    assert any(item["price_is_estimate"] for item in snapshot.products)
 
 
 def test_gen8_configurator_only_offers_generation_and_form_factor_matches():
@@ -145,3 +222,30 @@ def test_order_message_includes_selected_products_and_missing_telegram_config_fa
     assert "Intel Xeon E5-2670 V2" in message
     result = send_telegram_order(bot_token="", chat_id="", message=message)
     assert not result.success
+
+
+def test_order_message_marks_fallback_price_as_an_estimate():
+    product = _product("server-10", "HPE ProLiant DL380 Gen10", "server")
+    product["price_is_estimate"] = True
+    message = build_order_message(
+        "09123456789",
+        [
+            {
+                "server_id": None,
+                "items": [{"product_id": "server-10", "quantity": 1}],
+            }
+        ],
+        {"server-10": product},
+    )
+
+    assert "برآورد نمونه" in message
+    assert "قیمت و موجودی نهایی نیازمند تأیید فروش است." in message
+
+
+def test_offline_advisor_marks_fallback_price_as_an_estimate():
+    server = _product("server-10", "HPE ProLiant DL380 Gen10", "server")
+    server["price_is_estimate"] = True
+
+    advice = _offline_advice("برای مجازی‌سازی راهنمایی می‌خواهم", server)
+
+    assert "برآورد نمونهٔ غیرقطعی" in advice

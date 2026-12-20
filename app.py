@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import hmac
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -245,7 +244,7 @@ PAGE_GROUP = {
 
 if "nav_page" not in st.session_state:
     st.session_state.nav_page = "store"
-st.session_state.setdefault("manager_authenticated", False)
+st.session_state.setdefault("management_entered", False)
 
 # Apply navigation requested by top agent cards BEFORE the radio widget exists
 if "pending_nav_page" in st.session_state:
@@ -288,13 +287,13 @@ with st.sidebar:
 
 
 def logout_manager() -> None:
-    st.session_state.manager_authenticated = False
+    st.session_state.management_entered = False
     st.session_state.nav_group = "shopping"
     st.session_state.nav_page = "store"
 
 
 if nav_group == "management":
-    if st.session_state.manager_authenticated:
+    if st.session_state.management_entered:
         with st.sidebar:
             st.divider()
             st.button(
@@ -313,49 +312,18 @@ if nav_group == "management":
                 st.success("داده بارگذاری شد.")
                 st.rerun()
             st.caption(f"فایل: `{settings.excel_file}`")
-    else:
-        with st.sidebar:
-            st.caption("برای دسترسی به بخش‌های داخلی، ابتدا وارد مدیریت شوید.")
 
-if nav_group == "management" and not st.session_state.manager_authenticated:
+if nav_group == "management" and not st.session_state.management_entered:
     st.title("ورود به مدیریت")
-    management_password = settings.management_password.get_secret_value()
-    if not management_password:
-        st.error(
-            "بخش مدیریت قفل است. ابتدا مقدار MANAGEMENT_PASSWORD را در "
-            "تنظیمات secrets محیط اجرا وارد کنید."
-        )
-    else:
-        with st.form("manager_login_form", clear_on_submit=True):
-            username = st.text_input(
-                "شناسهٔ مدیر",
-                value=settings.management_username,
-                autocomplete="username",
-            )
-            password = st.text_input(
-                "رمز مدیریت",
-                type="password",
-                autocomplete="current-password",
-            )
-            submitted = st.form_submit_button(
-                "ورود",
-                type="primary",
-                icon=":material/login:",
-            )
-        if submitted:
-            username_matches = hmac.compare_digest(
-                username.encode("utf-8"),
-                settings.management_username.encode("utf-8"),
-            )
-            password_matches = hmac.compare_digest(
-                password.encode("utf-8"),
-                management_password.encode("utf-8"),
-            )
-            if username_matches and password_matches:
-                st.session_state.manager_authenticated = True
-                st.rerun()
-            else:
-                st.error("شناسه یا رمز مدیریت نادرست است.")
+    if st.button(
+        "ورود به مدیریت",
+        type="primary",
+        icon=":material/login:",
+        width="stretch",
+        key="management_enter",
+    ):
+        st.session_state.management_entered = True
+        st.rerun()
     st.stop()
 
 
